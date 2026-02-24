@@ -1,0 +1,311 @@
+defmodule Nameshield.DNS.ZonesTest do
+  use ExUnit.Case, async: true
+
+  alias Nameshield.Client
+  alias Nameshield.DNS.Zones
+
+  defp client_with_plug(plug) do
+    Client.new(token: "test-token", req_options: [plug: plug])
+  end
+
+  describe "list/2" do
+    test "lists zones with query params" do
+      plug = fn conn ->
+        assert conn.method == "GET"
+        assert conn.request_path == "/dns/v4/zones"
+
+        conn = Plug.Conn.fetch_query_params(conn)
+        assert conn.query_params["name"] == "example.com"
+        assert conn.query_params["status"] == "ACTIVE"
+
+        body = %{
+          message: "OK",
+          data: [
+            %{id: 1, name: "example.com", status: "ACTIVE", dnssec_status: "UNSECURED"},
+            %{id: 2, name: "example.org", status: "ACTIVE", dnssec_status: "SECURED"}
+          ]
+        }
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(body))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, zones} = Zones.list(client, name: "example.com", status: "ACTIVE")
+
+      assert length(zones) == 2
+      assert hd(zones).name == "example.com"
+      assert hd(zones).status == "ACTIVE"
+    end
+  end
+
+  describe "create/2" do
+    test "creates a zone with nameservers" do
+      plug = fn conn ->
+        assert conn.method == "POST"
+        assert conn.request_path == "/dns/v4/zones"
+
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert decoded["name"] == "example.com"
+        assert length(decoded["nameservers"]) == 2
+        assert hd(decoded["nameservers"])["primary"] == true
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(201, Jason.encode!(%{message: "Created"}))
+      end
+
+      client = client_with_plug(plug)
+
+      {:ok, result} =
+        Zones.create(client, %{
+          name: "example.com",
+          nameservers: [
+            %{name: "ns1.example.com", primary: true},
+            %{name: "ns2.example.com"}
+          ]
+        })
+
+      assert result.message == "Created"
+    end
+  end
+
+  describe "get/3" do
+    test "exports a single zone" do
+      plug = fn conn ->
+        assert conn.method == "GET"
+        assert conn.request_path == "/dns/v4/zones/example.com"
+
+        body = %{
+          message: "OK",
+          data: %{
+            id: 1,
+            name: "example.com",
+            status: "ACTIVE",
+            dnssec_status: "UNSECURED",
+            nameservers: [
+              %{name: "ns1.example.com", primary: true, hidden: false, synchronized: false}
+            ]
+          }
+        }
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(body))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, zone} = Zones.get(client, "example.com")
+
+      assert zone.name == "example.com"
+      assert zone.status == "ACTIVE"
+      assert length(zone.nameservers) == 1
+    end
+
+    test "passes show_updates query param" do
+      plug = fn conn ->
+        conn = Plug.Conn.fetch_query_params(conn)
+        assert conn.query_params["show_updates"] == "true"
+
+        body = %{message: "OK", data: %{name: "example.com", status: "ACTIVE"}}
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(body))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, _zone} = Zones.get(client, "example.com", show_updates: "true")
+    end
+  end
+
+  describe "update/3" do
+    test "updates zone nameservers" do
+      plug = fn conn ->
+        assert conn.method == "PUT"
+        assert conn.request_path == "/dns/v4/zones/example.com"
+
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert length(decoded["nameservers"]) == 1
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Zone updated."}))
+      end
+
+      client = client_with_plug(plug)
+
+      {:ok, result} =
+        Zones.update(client, "example.com", %{
+          nameservers: [%{name: "ns1.new.com", primary: true}]
+        })
+
+      assert result.message == "Zone updated."
+    end
+  end
+
+  describe "delete/2" do
+    test "deletes a zone" do
+      plug = fn conn ->
+        assert conn.method == "DELETE"
+        assert conn.request_path == "/dns/v4/zones/example.com"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Zone deleted."}))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, result} = Zones.delete(client, "example.com")
+      assert result.message == "Zone deleted."
+    end
+  end
+
+  describe "update_soa/3" do
+    test "updates SOA record" do
+      plug = fn conn ->
+        assert conn.method == "PUT"
+        assert conn.request_path == "/dns/v4/zones/example.com/soa"
+
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert decoded["ttl"] == 3600
+        assert decoded["soa"]["email"] == "admin@example.com"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "SOA updated."}))
+      end
+
+      client = client_with_plug(plug)
+
+      {:ok, result} =
+        Zones.update_soa(client, "example.com", %{
+          ttl: 3600,
+          soa: %{email: "admin@example.com"}
+        })
+
+      assert result.message == "SOA updated."
+    end
+  end
+
+  describe "import/4" do
+    test "imports zone content" do
+      plug = fn conn ->
+        assert conn.method == "PUT"
+        assert conn.request_path == "/dns/v4/zones/example.com/import"
+
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert length(decoded["records"]) == 1
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Zone imported."}))
+      end
+
+      client = client_with_plug(plug)
+
+      {:ok, result} =
+        Zones.import(client, "example.com", %{
+          ttl: 3600,
+          records: [%{name: "www", type: "A", data: "192.0.2.1"}]
+        })
+
+      assert result.message == "Zone imported."
+    end
+  end
+
+  describe "export/2" do
+    test "exports multiple zones" do
+      plug = fn conn ->
+        assert conn.method == "GET"
+        assert conn.request_path == "/dns/v4/zones/export"
+
+        body = %{
+          message: "OK",
+          data: [
+            %{name: "example.com", status: "ACTIVE"},
+            %{name: "example.org", status: "ACTIVE"}
+          ]
+        }
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(body))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, zones} = Zones.export(client)
+
+      assert length(zones) == 2
+    end
+  end
+
+  describe "validate/3" do
+    test "validates zone modifications" do
+      plug = fn conn ->
+        assert conn.method == "POST"
+        assert conn.request_path == "/dns/v4/zones/example.com/validate"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Zone validated."}))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, result} = Zones.validate(client, "example.com")
+      assert result.message == "Zone validated."
+    end
+
+    test "passes include_other_users_changes query param" do
+      plug = fn conn ->
+        conn = Plug.Conn.fetch_query_params(conn)
+        assert conn.query_params["include_other_users_changes"] == "true"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "OK"}))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, _} = Zones.validate(client, "example.com", include_other_users_changes: "true")
+    end
+  end
+
+  describe "cancel/3" do
+    test "cancels zone modifications" do
+      plug = fn conn ->
+        assert conn.method == "POST"
+        assert conn.request_path == "/dns/v4/zones/example.com/cancel"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Changes cancelled."}))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, result} = Zones.cancel(client, "example.com")
+      assert result.message == "Changes cancelled."
+    end
+  end
+
+  describe "error handling" do
+    test "returns error for 404" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(404, Jason.encode!(%{message: "Zone not found"}))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = Zones.get(client, "nonexistent.com")
+
+      assert error.status == 404
+      assert error.message == "Zone not found"
+    end
+  end
+end
