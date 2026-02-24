@@ -35,6 +35,16 @@ defmodule Nameshield.Response do
     Enum.map(data, &schema.from_json/1)
   end
 
+  defp extract_data(%{"data" => %{"results" => results} = data}, schema)
+       when not is_nil(schema) and is_list(results) do
+    %{
+      total: data["total"],
+      limit: data["limit"],
+      offset: data["offset"],
+      results: Enum.map(results, &schema.from_json/1)
+    }
+  end
+
   defp extract_data(%{"data" => data}, schema) when not is_nil(schema) and is_map(data) do
     schema.from_json(data)
   end

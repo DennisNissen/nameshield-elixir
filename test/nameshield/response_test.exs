@@ -149,5 +149,55 @@ defmodule Nameshield.ResponseTest do
 
       assert result == []
     end
+
+    test "extracts paginated results with schema" do
+      resp = %Req.Response{
+        status: 200,
+        body: %{
+          "message" => "OK",
+          "data" => %{
+            "total" => 1,
+            "limit" => 100,
+            "offset" => 0,
+            "results" => [
+              %{
+                "lastName" => "Doe",
+                "handle" => "NSINT-1",
+                "address" => "123 St",
+                "postalCode" => "12345",
+                "city" => "Paris",
+                "country" => "FR",
+                "email" => "a@b.com",
+                "type" => "owner"
+              }
+            ]
+          }
+        }
+      }
+
+      {:ok, page} = Response.handle({:ok, resp}, Contact)
+
+      assert page.total == 1
+      assert page.limit == 100
+      assert page.offset == 0
+      assert length(page.results) == 1
+      assert %Contact{} = hd(page.results)
+      assert hd(page.results).last_name == "Doe"
+    end
+
+    test "extracts paginated results with empty results list" do
+      resp = %Req.Response{
+        status: 200,
+        body: %{
+          "message" => "OK",
+          "data" => %{"total" => 0, "limit" => 100, "offset" => 0, "results" => []}
+        }
+      }
+
+      {:ok, page} = Response.handle({:ok, resp}, Contact)
+
+      assert page.total == 0
+      assert page.results == []
+    end
   end
 end
