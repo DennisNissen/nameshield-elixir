@@ -1,4 +1,4 @@
-> **Built entirely by Claude** — This library was written by [Claude](https://claude.ai), Anthropic's AI assistant.
+> **Built with Claude Code** — This entire library (code, tests, and documentation) was generated through AI-assisted development using [Claude](https://claude.ai) by Anthropic. See [AI-Assisted Development](#ai-assisted-development) for details.
 
 # Nameshield
 
