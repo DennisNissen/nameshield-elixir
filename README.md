@@ -1,3 +1,5 @@
+> **Built entirely by Claude** — This library was written by [Claude](https://claude.ai), Anthropic's AI assistant.
+
 # Nameshield
 
 Elixir client for the [Nameshield API](https://docs.nameshield.net/).
@@ -11,7 +13,7 @@ Add `nameshield` to your list of dependencies in `mix.exs`:
 ```elixir
 def deps do
   [
-    {:nameshield, "~> 0.1.0"}
+    {:nameshield, git: "https://github.com/DennisNissen/nameshield-elixir.git", tag: "1.0.0"}
   ]
 end
 ```
@@ -149,4 +151,4 @@ Nameshield.client(
 
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE) for details.
