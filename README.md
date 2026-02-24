@@ -4,7 +4,7 @@
 
 Elixir client for the [Nameshield API](https://docs.nameshield.net/).
 
-Currently supports the **Domain Names API** (domains, contacts, gluerecords, poll messages).
+Supports the **Domain Names API** and **DNS API** (zones, records, DNSSEC).
 
 ## Installation
 
@@ -127,6 +127,95 @@ check.available  #=> true
 
 # Acknowledge a message
 :ok = Nameshield.Domains.Poll.delete(client, message_id)
+```
+
+### DNS Zones
+
+```elixir
+# List zones
+{:ok, zones} = Nameshield.DNS.Zones.list(client, status: "ACTIVE")
+
+# Create a zone
+{:ok, _} = Nameshield.DNS.Zones.create(client, %{
+  name: "example.com",
+  nameservers: [
+    %{name: "ns1.example.com", primary: true},
+    %{name: "ns2.example.com"}
+  ]
+})
+
+# Get zone details
+{:ok, zone} = Nameshield.DNS.Zones.get(client, "example.com")
+
+# Update SOA
+{:ok, _} = Nameshield.DNS.Zones.update_soa(client, "example.com", %{
+  ttl: 3600,
+  soa: %{email: "admin@example.com", refresh: 3600}
+})
+
+# Validate pending changes (push to production)
+{:ok, _} = Nameshield.DNS.Zones.validate(client, "example.com")
+
+# Cancel pending changes
+{:ok, _} = Nameshield.DNS.Zones.cancel(client, "example.com")
+
+# Delete a zone
+{:ok, _} = Nameshield.DNS.Zones.delete(client, "example.com")
+```
+
+### DNS Records
+
+```elixir
+# List records (paginated)
+{:ok, page} = Nameshield.DNS.Records.list(client, "example.com", type: "A")
+page.results  #=> [%Record{}, ...]
+page.total    #=> 42
+
+# List records across all zones
+{:ok, page} = Nameshield.DNS.Records.list_all(client, zone: "example.com")
+
+# Create a record
+{:ok, record} = Nameshield.DNS.Records.create(client, "example.com", %{
+  name: "www",
+  type: "A",
+  data: "192.0.2.1",
+  ttl: 3600
+})
+
+# Update a record
+{:ok, record} = Nameshield.DNS.Records.update(client, "example.com", record.id, %{
+  data: "192.0.2.2",
+  ttl: 7200
+})
+
+# Delete a record
+{:ok, _} = Nameshield.DNS.Records.delete(client, "example.com", record.id)
+```
+
+### DNSSEC
+
+```elixir
+# Enable DNSSEC on a zone
+{:ok, _} = Nameshield.DNS.DNSSEC.secure(client, "example.com")
+
+# Disable DNSSEC
+{:ok, _} = Nameshield.DNS.DNSSEC.unsecure(client, "example.com")
+
+# List DNSSEC keys
+{:ok, page} = Nameshield.DNS.DNSSEC.list_keys(client, status: "PUBLISHED")
+
+# List keys for a specific zone
+{:ok, keys} = Nameshield.DNS.DNSSEC.list_zone_keys(client, "example.com")
+
+# Publish a key
+{:ok, key} = Nameshield.DNS.DNSSEC.publish_key(client, "example.com", %{
+  public_key: "AwEAAb...",
+  algorithm: 13,
+  digest_type: 2
+})
+
+# Unpublish a key
+{:ok, _} = Nameshield.DNS.DNSSEC.unpublish_key(client, "example.com", key.id)
 ```
 
 ## Configuration
