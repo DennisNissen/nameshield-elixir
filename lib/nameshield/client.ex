@@ -62,10 +62,10 @@ defmodule Nameshield.Client do
       [
         method: method,
         url: client.base_url <> path,
-        headers: [{"authorization", "Bearer #{client.token}"}],
-        json: body,
-        params: query
+        headers: [{"authorization", "Bearer #{client.token}"}]
       ]
+      |> then(fn opts -> if body, do: Keyword.put(opts, :json, body), else: opts end)
+      |> then(fn opts -> if query, do: Keyword.put(opts, :params, query), else: opts end)
       |> Keyword.merge(client.req_options)
 
     req_opts
