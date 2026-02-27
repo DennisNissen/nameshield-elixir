@@ -102,5 +102,57 @@ defmodule Nameshield.ClientTest do
       client = Client.new(token: "test-token", req_options: [plug: plug])
       {:ok, _} = Client.get(client, "/registrar/v2/domains", query: [domain_searched: "example"])
     end
+
+    test "makes successful PUT request with JSON body" do
+      plug = fn conn ->
+        assert conn.method == "PUT"
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert decoded["ttl"] == 3600
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Updated"}))
+      end
+
+      client = Client.new(token: "test-token", req_options: [plug: plug])
+      {:ok, data} = Client.put(client, "/dns/v4/zones/example.com/soa", %{ttl: 3600})
+
+      assert data == %{message: "Updated"}
+    end
+
+    test "makes DELETE request without body" do
+      plug = fn conn ->
+        assert conn.method == "DELETE"
+        assert conn.request_path == "/dns/v4/zones/example.com"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Deleted"}))
+      end
+
+      client = Client.new(token: "test-token", req_options: [plug: plug])
+      {:ok, data} = Client.delete(client, "/dns/v4/zones/example.com")
+
+      assert data == %{message: "Deleted"}
+    end
+
+    test "makes DELETE request with body" do
+      plug = fn conn ->
+        assert conn.method == "DELETE"
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert decoded["reason"] == "decommissioned"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Deleted"}))
+      end
+
+      client = Client.new(token: "test-token", req_options: [plug: plug])
+      {:ok, data} = Client.delete(client, "/path", %{reason: "decommissioned"}, [])
+
+      assert data == %{message: "Deleted"}
+    end
   end
 end

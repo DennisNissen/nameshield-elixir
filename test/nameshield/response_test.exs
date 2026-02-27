@@ -199,5 +199,47 @@ defmodule Nameshield.ResponseTest do
       assert page.total == 0
       assert page.results == []
     end
+
+    test "extracts paginated results when metadata keys are missing" do
+      resp = %Req.Response{
+        status: 200,
+        body: %{
+          "message" => "OK",
+          "data" => %{
+            "results" => [
+              %{
+                "lastName" => "Doe",
+                "handle" => "NSINT-1",
+                "address" => "123 St",
+                "postalCode" => "12345",
+                "city" => "Paris",
+                "country" => "FR",
+                "email" => "a@b.com",
+                "type" => "owner"
+              }
+            ]
+          }
+        }
+      }
+
+      {:ok, page} = Response.handle({:ok, resp}, Contact)
+
+      assert page.total == nil
+      assert page.limit == nil
+      assert page.offset == nil
+      assert length(page.results) == 1
+      assert %Contact{} = hd(page.results)
+    end
+
+    test "returns raw body for non-map body on success" do
+      resp = %Req.Response{
+        status: 200,
+        body: "raw text response"
+      }
+
+      {:ok, result} = Response.handle({:ok, resp}, nil)
+
+      assert result == "raw text response"
+    end
   end
 end

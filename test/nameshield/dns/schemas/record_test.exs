@@ -61,5 +61,31 @@ defmodule Nameshield.DNS.Schemas.RecordTest do
       record = Record.from_json(json)
       assert record.tags == []
     end
+
+    test "handles comment as nested object" do
+      json = %{
+        "name" => "www",
+        "type" => "A",
+        "data" => "1.2.3.4",
+        "comment" => %{
+          "value" => "Web server entry",
+          "modified_at" => "2025-06-15T12:00:00Z",
+          "modified_by" => "admin@example.com"
+        }
+      }
+
+      record = Record.from_json(json)
+
+      assert record.comment["value"] == "Web server entry"
+      assert record.comment["modified_at"] == "2025-06-15T12:00:00Z"
+      assert record.comment["modified_by"] == "admin@example.com"
+    end
+
+    test "handles nil tags value" do
+      json = %{"name" => "www", "type" => "A", "data" => "1.2.3.4", "tags" => nil}
+
+      record = Record.from_json(json)
+      assert record.tags == nil
+    end
   end
 end

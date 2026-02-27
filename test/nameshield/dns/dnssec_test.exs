@@ -83,6 +83,25 @@ defmodule Nameshield.DNS.DNSSECTest do
       assert hd(page.results).keytag == 12345
       assert hd(page.results).status == "PUBLISHED"
     end
+
+    test "lists keys with default (empty) opts" do
+      plug = fn conn ->
+        conn = Plug.Conn.fetch_query_params(conn)
+        assert conn.query_params == %{}
+
+        body = %{message: "OK", data: %{total: 0, limit: 100, offset: 0, results: []}}
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(body))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, page} = DNSSEC.list_keys(client)
+
+      assert page.total == 0
+      assert page.results == []
+    end
   end
 
   describe "list_zone_keys/3" do
@@ -174,6 +193,35 @@ defmodule Nameshield.DNS.DNSSECTest do
       assert key.id == 42
       assert key.status == "PENDING_PUBLISH"
     end
+
+    test "publishes a DNSSEC key with security_checks" do
+      plug = fn conn ->
+        conn = Plug.Conn.fetch_query_params(conn)
+        assert conn.query_params["security_checks"] == "true"
+        assert conn.query_params["public_key"] == "AwEAAb..."
+
+        body = %{
+          message: "Created",
+          data: %{id: 50, domain: "example.com", status: "PENDING_PUBLISH"}
+        }
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(201, Jason.encode!(body))
+      end
+
+      client = client_with_plug(plug)
+
+      {:ok, key} =
+        DNSSEC.publish_key(client, "example.com", %{
+          public_key: "AwEAAb...",
+          algorithm: 13,
+          digest_type: 2,
+          security_checks: true
+        })
+
+      assert key.id == 50
+    end
   end
 
   describe "get_key/3" do
@@ -240,6 +288,47 @@ defmodule Nameshield.DNS.DNSSECTest do
 
       assert error.status == 409
       assert error.message == "DNSSEC already enabled"
+    end
+
+    test "returns error for 401 unauthorized" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(401, Jason.encode!(%{message: "This token is invalid"}))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = DNSSEC.list_keys(client)
+
+      assert error.status == 401
+      assert error.message == "This token is invalid"
+    end
+
+    test "returns error for 500 internal server error" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(500, Jason.encode!(%{message: "Internal server error"}))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = DNSSEC.unsecure(client, "example.com")
+
+      assert error.status == 500
+    end
+
+    test "returns error for 404 key not found" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(404, Jason.encode!(%{message: "Key not found"}))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = DNSSEC.get_key(client, "example.com", 999)
+
+      assert error.status == 404
+      assert error.message == "Key not found"
     end
   end
 end
