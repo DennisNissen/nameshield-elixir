@@ -49,5 +49,39 @@ defmodule Nameshield.DNS.Schemas.DnssecKeyTest do
       assert key.algorithm == nil
       assert key.public_key == nil
     end
+
+    test "parses unpublished key with timestamps" do
+      json = %{
+        "id" => 99,
+        "domain" => "old.com",
+        "status" => "UNPUBLISHED",
+        "created_at" => "2024-01-01T00:00:00Z",
+        "published_at" => "2024-01-01T01:00:00Z",
+        "unpublished_at" => "2025-06-01T00:00:00Z",
+        "deleted_at" => "2025-06-01T00:00:00Z"
+      }
+
+      key = DnssecKey.from_json(json)
+
+      assert key.status == "UNPUBLISHED"
+      assert key.unpublished_at == "2025-06-01T00:00:00Z"
+      assert key.deleted_at == "2025-06-01T00:00:00Z"
+    end
+
+    test "parses all status values" do
+      for status <- ["PENDING_PUBLISH", "PUBLISHED", "PENDING_UNPUBLISH", "UNPUBLISHED"] do
+        json = %{"id" => 1, "status" => status}
+        key = DnssecKey.from_json(json)
+        assert key.status == status
+      end
+    end
+
+    test "parses different algorithm values" do
+      for algo <- [5, 7, 8, 10, 13, 14] do
+        json = %{"id" => 1, "algorithm" => algo}
+        key = DnssecKey.from_json(json)
+        assert key.algorithm == algo
+      end
+    end
   end
 end

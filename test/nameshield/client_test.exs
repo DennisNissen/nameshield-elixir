@@ -24,6 +24,44 @@ defmodule Nameshield.ClientTest do
       client = Client.new(token: "t", req_options: [receive_timeout: 60_000])
       assert client.req_options == [receive_timeout: 60_000]
     end
+
+    test "merges application env config with opts" do
+      # opts should override application env
+      Application.put_env(:nameshield, :token, "env-token")
+      Application.put_env(:nameshield, :environment, :ote)
+
+      client = Client.new(token: "override-token")
+      assert client.token == "override-token"
+      assert client.base_url == "https://ote-api.nameshield.net"
+    after
+      Application.delete_env(:nameshield, :token)
+      Application.delete_env(:nameshield, :environment)
+    end
+
+    test "uses application env when no opts provided" do
+      Application.put_env(:nameshield, :token, "env-token")
+
+      client = Client.new()
+      assert client.token == "env-token"
+      assert client.base_url == "https://api.nameshield.net"
+    after
+      Application.delete_env(:nameshield, :token)
+    end
+
+    test "defaults to empty req_options" do
+      client = Client.new(token: "t")
+      assert client.req_options == []
+    end
+
+    test "base_url takes precedence over environment" do
+      client = Client.new(token: "t", environment: :ote, base_url: "http://custom.local")
+      assert client.base_url == "http://custom.local"
+    end
+
+    test "unknown environment defaults to production URL" do
+      client = Client.new(token: "t", environment: :staging)
+      assert client.base_url == "https://api.nameshield.net"
+    end
   end
 
   describe "request/2" do
@@ -87,6 +125,131 @@ defmodule Nameshield.ClientTest do
       {:error, error} = Client.get(client, "/registrar/v2/domains")
 
       assert error.status == 500
+    end
+
+    test "makes successful PUT request" do
+      plug = fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert decoded["email"] == "new@test.com"
+        assert conn.method == "PUT"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Updated."}))
+      end
+
+      client = Client.new(token: "test-token", req_options: [plug: plug])
+      {:ok, data} = Client.put(client, "/registrar/v1/contacts/NSINT-1", %{email: "new@test.com"})
+      assert data == %{message: "Updated."}
+    end
+
+    test "makes successful DELETE request" do
+      plug = fn conn ->
+        assert conn.method == "DELETE"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Deleted."}))
+      end
+
+      client = Client.new(token: "test-token", req_options: [plug: plug])
+      {:ok, data} = Client.delete(client, "/registrar/v2/poll/123")
+      assert data == %{message: "Deleted."}
+    end
+
+    test "makes DELETE request with body" do
+      plug = fn conn ->
+        assert conn.method == "DELETE"
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert decoded["abandonType"] == "NOW"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Ok"}))
+      end
+
+      client = Client.new(token: "test-token", req_options: [plug: plug])
+
+      {:ok, data} =
+        Client.delete(client, "/registrar/v2/domains/example.com", %{"abandonType" => "NOW"}, [])
+
+      assert data == %{message: "Ok"}
+    end
+
+    test "sends authorization header with Bearer token" do
+      plug = fn conn ->
+        [auth] = Plug.Conn.get_req_header(conn, "authorization")
+        assert auth == "Bearer my-secret-token"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Ok", data: %{}}))
+      end
+
+      client = Client.new(token: "my-secret-token", req_options: [plug: plug])
+      {:ok, _} = Client.get(client, "/registrar/v2/domains")
+    end
+
+    test "returns error for 403 forbidden" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(403, Jason.encode!(%{message: "Forbidden"}))
+      end
+
+      client = Client.new(token: "test-token", req_options: [plug: plug])
+      {:error, error} = Client.get(client, "/registrar/v2/domains")
+      assert error.status == 403
+      assert error.message == "Forbidden"
+    end
+
+    test "returns error for 404 not found" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(404, Jason.encode!(%{message: "Not found"}))
+      end
+
+      client = Client.new(token: "test-token", req_options: [plug: plug])
+      {:error, error} = Client.get(client, "/registrar/v2/domains/nonexistent.com")
+      assert error.status == 404
+    end
+
+    test "returns error for 422 validation error with detailed errors" do
+      plug = fn conn ->
+        body = %{
+          message: "Validation failed",
+          errors: [
+            %{code: "DOMAIN_INVALID", message: "Invalid domain format"},
+            %{code: "PERIOD_INVALID", message: "Period must be between 1 and 10"}
+          ]
+        }
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(422, Jason.encode!(body))
+      end
+
+      client = Client.new(token: "test-token", req_options: [plug: plug])
+      {:error, error} = Client.post(client, "/registrar/v2/domains", %{domain: "bad"})
+
+      assert error.status == 422
+      assert error.message == "Validation failed"
+      assert length(error.errors) == 2
+    end
+
+    test "returns error for 409 conflict" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(409, Jason.encode!(%{message: "Domain already exists"}))
+      end
+
+      client = Client.new(token: "test-token", req_options: [plug: plug])
+      {:error, error} = Client.post(client, "/registrar/v2/domains", %{domain: "taken.com"})
+      assert error.status == 409
     end
 
     test "passes query params" do

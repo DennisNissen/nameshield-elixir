@@ -134,6 +134,150 @@ defmodule Nameshield.Domains.GluerecordsTest do
     end
   end
 
+  describe "list/2 edge cases" do
+    test "returns empty list when no gluerecords" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Ok", data: []}))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, gluerecords} = Gluerecords.list(client, "example.com")
+      assert gluerecords == []
+    end
+
+    test "returns error for nonexistent domain" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(404, Jason.encode!(%{message: "Domain not found"}))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = Gluerecords.list(client, "nonexistent.com")
+      assert error.status == 404
+    end
+  end
+
+  describe "create/3 edge cases" do
+    test "creates dual-stack gluerecord with both ipv4 and ipv6" do
+      plug = fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert decoded["name"] == "ns1.example.com"
+        assert decoded["ipv4"] == ["192.0.2.1", "192.0.2.2"]
+        assert decoded["ipv6"] == ["2001:db8::1", "2001:db8::2"]
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(202, Jason.encode!(%{message: "Gluerecord creation pending."}))
+      end
+
+      client = client_with_plug(plug)
+
+      {:ok, result} =
+        Gluerecords.create(client, "example.com", %{
+          name: "ns1.example.com",
+          ipv4: ["192.0.2.1", "192.0.2.2"],
+          ipv6: ["2001:db8::1", "2001:db8::2"]
+        })
+
+      assert result.message == "Gluerecord creation pending."
+    end
+
+    test "creates gluerecord with ipv6 only" do
+      plug = fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert decoded["ipv6"] == ["2001:db8::1"]
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(202, Jason.encode!(%{message: "Gluerecord creation pending."}))
+      end
+
+      client = client_with_plug(plug)
+
+      {:ok, _} =
+        Gluerecords.create(client, "example.com", %{
+          name: "ns1.example.com",
+          ipv6: ["2001:db8::1"]
+        })
+    end
+
+    test "create returns error for conflict" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(409, Jason.encode!(%{message: "Gluerecord already exists"}))
+      end
+
+      client = client_with_plug(plug)
+
+      {:error, error} =
+        Gluerecords.create(client, "example.com", %{
+          name: "ns1.example.com",
+          ipv4: ["192.0.2.1"]
+        })
+
+      assert error.status == 409
+    end
+  end
+
+  describe "get/3 error handling" do
+    test "returns error for nonexistent gluerecord" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(404, Jason.encode!(%{message: "Gluerecord not found"}))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = Gluerecords.get(client, "example.com", "ns99.example.com")
+      assert error.status == 404
+    end
+  end
+
+  describe "update/4 edge cases" do
+    test "updates both ipv4 and ipv6" do
+      plug = fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert decoded["ipv4"] == ["10.0.0.1"]
+        assert decoded["ipv6"] == ["2001:db8::99"]
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(202, Jason.encode!(%{message: "Gluerecord update pending."}))
+      end
+
+      client = client_with_plug(plug)
+
+      {:ok, result} =
+        Gluerecords.update(client, "example.com", "ns1.example.com", %{
+          ipv4: ["10.0.0.1"],
+          ipv6: ["2001:db8::99"]
+        })
+
+      assert result.message == "Gluerecord update pending."
+    end
+  end
+
+  describe "delete/3 error handling" do
+    test "returns error for nonexistent gluerecord" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(404, Jason.encode!(%{message: "Gluerecord not found"}))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = Gluerecords.delete(client, "example.com", "ns99.example.com")
+      assert error.status == 404
+    end
+  end
+
   describe "retry/3" do
     test "retries a failed gluerecord operation" do
       plug = fn conn ->
@@ -150,6 +294,18 @@ defmodule Nameshield.Domains.GluerecordsTest do
       client = client_with_plug(plug)
       {:ok, result} = Gluerecords.retry(client, "example.com", "ns1.example.com")
       assert result.message == "Retry initiated."
+    end
+
+    test "retry returns error when no pending operation" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(400, Jason.encode!(%{message: "No pending operation to retry"}))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = Gluerecords.retry(client, "example.com", "ns1.example.com")
+      assert error.status == 400
     end
   end
 end

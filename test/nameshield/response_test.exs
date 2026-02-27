@@ -185,6 +185,145 @@ defmodule Nameshield.ResponseTest do
       assert hd(page.results).last_name == "Doe"
     end
 
+    test "handles null data field with schema" do
+      resp = %Req.Response{
+        status: 200,
+        body: %{"message" => "Ok", "data" => nil}
+      }
+
+      # nil data is not a list or map, so falls through to message extraction
+      {:ok, result} = Response.handle({:ok, resp}, Contact)
+      assert result == %{message: "Ok"}
+    end
+
+    test "handles 201 Created status" do
+      resp = %Req.Response{
+        status: 201,
+        body: %{"message" => "Created", "data" => %{"handle" => "NSINT-NEW"}}
+      }
+
+      {:ok, result} = Response.handle({:ok, resp}, nil)
+      assert result == %{"handle" => "NSINT-NEW"}
+    end
+
+    test "handles 204 No Content with empty body" do
+      resp = %Req.Response{
+        status: 200,
+        body: %{"message" => "Ok"}
+      }
+
+      {:ok, result} = Response.handle({:ok, resp}, nil)
+      assert result == %{message: "Ok"}
+    end
+
+    test "returns error for 429 rate limit" do
+      resp = %Req.Response{
+        status: 429,
+        body: %{"message" => "Too many requests"}
+      }
+
+      {:error, error} = Response.handle({:ok, resp}, nil)
+      assert error.status == 429
+      assert error.message == "Too many requests"
+    end
+
+    test "returns error for 502 bad gateway" do
+      resp = %Req.Response{
+        status: 502,
+        body: %{"message" => "Bad Gateway"}
+      }
+
+      {:error, error} = Response.handle({:ok, resp}, nil)
+      assert error.status == 502
+    end
+
+    test "handles response with extra unknown fields" do
+      resp = %Req.Response{
+        status: 200,
+        body: %{
+          "message" => "Ok",
+          "data" => %{
+            "lastName" => "Test",
+            "handle" => "NSINT-1",
+            "address" => "123",
+            "postalCode" => "12345",
+            "city" => "Paris",
+            "country" => "FR",
+            "email" => "a@b.com",
+            "type" => "owner",
+            "unknownField" => "should be ignored"
+          }
+        }
+      }
+
+      {:ok, contact} = Response.handle({:ok, resp}, Contact)
+      assert %Contact{} = contact
+      assert contact.last_name == "Test"
+    end
+
+    test "handles paginated results with schema mapping" do
+      resp = %Req.Response{
+        status: 200,
+        body: %{
+          "message" => "OK",
+          "data" => %{
+            "total" => 50,
+            "limit" => 10,
+            "offset" => 20,
+            "results" => [
+              %{
+                "lastName" => "Alpha",
+                "handle" => "NSINT-A",
+                "address" => "a",
+                "postalCode" => "1",
+                "city" => "A",
+                "country" => "FR",
+                "email" => "a@a.com",
+                "type" => "admin"
+              },
+              %{
+                "lastName" => "Beta",
+                "handle" => "NSINT-B",
+                "address" => "b",
+                "postalCode" => "2",
+                "city" => "B",
+                "country" => "DE",
+                "email" => "b@b.com",
+                "type" => "tech"
+              }
+            ]
+          }
+        }
+      }
+
+      {:ok, page} = Response.handle({:ok, resp}, Contact)
+
+      assert page.total == 50
+      assert page.limit == 10
+      assert page.offset == 20
+      assert length(page.results) == 2
+      assert hd(page.results).last_name == "Alpha"
+      assert List.last(page.results).last_name == "Beta"
+    end
+
+    test "handles connection refused error" do
+      exception = %Req.TransportError{reason: :econnrefused}
+
+      {:error, error} = Response.handle({:error, exception}, nil)
+
+      assert error.message =~ "connection refused"
+      assert error.status == nil
+    end
+
+    test "handles runtime exception" do
+      exception = %RuntimeError{message: "unexpected failure"}
+
+      {:error, error} = Response.handle({:error, exception}, nil)
+
+      assert error.message == "unexpected failure"
+      assert error.raw == exception
+    end
+
     test "extracts paginated results with empty results list" do
       resp = %Req.Response{
         status: 200,

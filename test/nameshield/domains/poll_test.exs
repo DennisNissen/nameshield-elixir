@@ -60,7 +60,89 @@ defmodule Nameshield.Domains.PollTest do
     end
   end
 
+  describe "list/1 edge cases" do
+    test "retrieves multiple poll messages with different actions" do
+      plug = fn conn ->
+        body = %{
+          message: "Ok",
+          data: [
+            %{
+              id: 100,
+              date: "2025-01-10T08:00:00Z",
+              customerId: 42,
+              action: "TRANSFER",
+              type: "DOMAIN",
+              objectId: "a.com",
+              name: "a.com",
+              message: "Transfer completed"
+            },
+            %{
+              id: 101,
+              date: "2025-01-11T09:00:00Z",
+              customerId: 42,
+              action: "EXPIRE",
+              type: "DOMAIN",
+              objectId: "b.com",
+              name: "b.com",
+              message: "Domain expired"
+            },
+            %{
+              id: 102,
+              date: "2025-01-12T10:00:00Z",
+              customerId: 42,
+              action: "RENEW",
+              type: "DOMAIN",
+              objectId: "c.com",
+              name: "c.com",
+              message: "Domain renewed",
+              details: %{period: 1}
+            }
+          ]
+        }
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(body))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, messages} = Poll.list(client)
+
+      assert length(messages) == 3
+      assert Enum.at(messages, 0).action == "TRANSFER"
+      assert Enum.at(messages, 1).action == "EXPIRE"
+      assert Enum.at(messages, 2).action == "RENEW"
+      assert Enum.at(messages, 2).details == %{"period" => 1}
+    end
+
+    test "returns error for server failure" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(500, Jason.encode!(%{message: "Internal Server Error"}))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = Poll.list(client)
+      assert error.status == 500
+    end
+  end
+
   describe "delete/2" do
+    test "deletes a poll message using string ID" do
+      plug = fn conn ->
+        assert conn.method == "DELETE"
+        assert conn.request_path == "/registrar/v2/poll/456"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "Poll message deleted."}))
+      end
+
+      client = client_with_plug(plug)
+      assert :ok = Poll.delete(client, "456")
+    end
+
     test "deletes a poll message and returns :ok" do
       plug = fn conn ->
         assert conn.method == "DELETE"

@@ -55,5 +55,42 @@ defmodule Nameshield.Domains.Schemas.NameserverTest do
       map = %{name: "ns1.example.com", primary: true}
       assert Nameserver.to_json(map) == map
     end
+
+    test "serializes nameserver with only name" do
+      ns = %Nameserver{name: "ns1.example.com"}
+      json = Nameserver.to_json(ns)
+      assert json == %{name: "ns1.example.com"}
+      refute Map.has_key?(json, :primary)
+      refute Map.has_key?(json, :hidden)
+      refute Map.has_key?(json, :synchronized)
+    end
+
+    test "includes false values (not omitted like nil)" do
+      ns = %Nameserver{name: "ns1.example.com", primary: false, hidden: false, synchronized: false}
+      json = Nameserver.to_json(ns)
+
+      assert json[:primary] == false
+      assert json[:hidden] == false
+      assert json[:synchronized] == false
+    end
+  end
+
+  describe "round-trip" do
+    test "from_json -> struct -> to_json preserves data" do
+      original = %{
+        "name" => "ns1.example.com",
+        "primary" => true,
+        "hidden" => false,
+        "synchronized" => true
+      }
+
+      ns = Nameserver.from_json(original)
+      json = Nameserver.to_json(ns)
+
+      assert json[:name] == original["name"]
+      assert json[:primary] == original["primary"]
+      assert json[:hidden] == original["hidden"]
+      assert json[:synchronized] == original["synchronized"]
+    end
   end
 end
