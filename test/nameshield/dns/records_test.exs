@@ -172,6 +172,39 @@ defmodule Nameshield.DNS.RecordsTest do
 
       assert record.id == 43
     end
+
+    test "creates a record with Tag structs" do
+      alias Nameshield.DNS.Schemas.Tag
+
+      plug = fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert length(decoded["tags"]) == 1
+        assert hd(decoded["tags"])["tag"] == "env"
+        assert hd(decoded["tags"])["value"] == "staging"
+
+        resp = %{
+          message: "Created",
+          data: %{id: 44, name: "api", type: "A", data: "10.0.0.1"}
+        }
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(201, Jason.encode!(resp))
+      end
+
+      client = client_with_plug(plug)
+
+      {:ok, record} =
+        Records.create(client, "example.com", %{
+          name: "api",
+          type: "A",
+          data: "10.0.0.1",
+          tags: [%Tag{tag: "env", value: "staging"}]
+        })
+
+      assert record.id == 44
+    end
   end
 
   describe "update/4" do
@@ -629,6 +662,48 @@ defmodule Nameshield.DNS.RecordsTest do
 
       assert error.status == 400
       assert error.message == "Invalid record"
+    end
+
+    test "returns error for 401 unauthorized" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(401, Jason.encode!(%{message: "This token is invalid"}))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = Records.list(client, "example.com")
+
+      assert error.status == 401
+      assert error.message == "This token is invalid"
+    end
+
+    test "returns error for 404 zone not found" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(404, Jason.encode!(%{message: "Zone not found"}))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = Records.list(client, "nonexistent.com")
+
+      assert error.status == 404
+    end
+
+    test "returns error for 500 internal server error" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(500, Jason.encode!(%{message: "Internal server error"}))
+      end
+
+      client = client_with_plug(plug)
+
+      {:error, error} =
+        Records.create(client, "example.com", %{name: "www", type: "A", data: "1.2.3.4"})
+
+      assert error.status == 500
     end
   end
 end

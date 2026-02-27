@@ -38,6 +38,24 @@ defmodule Nameshield.DNS.ZonesTest do
       assert hd(zones).name == "example.com"
       assert hd(zones).status == "ACTIVE"
     end
+
+    test "lists zones with default (empty) opts" do
+      plug = fn conn ->
+        conn = Plug.Conn.fetch_query_params(conn)
+        assert conn.query_params == %{}
+
+        body = %{message: "OK", data: []}
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(body))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, zones} = Zones.list(client)
+
+      assert zones == []
+    end
   end
 
   describe "create/2" do
@@ -66,6 +84,49 @@ defmodule Nameshield.DNS.ZonesTest do
             %{name: "ns1.example.com", primary: true},
             %{name: "ns2.example.com"}
           ]
+        })
+
+      assert result.message == "Created"
+    end
+
+    test "creates a zone with name only (minimal params)" do
+      plug = fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert decoded["name"] == "minimal.com"
+        refute Map.has_key?(decoded, "nameservers")
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(201, Jason.encode!(%{message: "Created"}))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, result} = Zones.create(client, %{name: "minimal.com"})
+      assert result.message == "Created"
+    end
+
+    test "creates a zone with Nameserver structs" do
+      alias Nameshield.Domains.Schemas.Nameserver
+
+      plug = fn conn ->
+        {:ok, body, conn} = Plug.Conn.read_body(conn)
+        decoded = Jason.decode!(body)
+        assert length(decoded["nameservers"]) == 1
+        assert hd(decoded["nameservers"])["name"] == "ns1.example.com"
+        assert hd(decoded["nameservers"])["primary"] == true
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(201, Jason.encode!(%{message: "Created"}))
+      end
+
+      client = client_with_plug(plug)
+
+      {:ok, result} =
+        Zones.create(client, %{
+          name: "example.com",
+          nameservers: [%Nameserver{name: "ns1.example.com", primary: true}]
         })
 
       assert result.message == "Created"
@@ -217,6 +278,24 @@ defmodule Nameshield.DNS.ZonesTest do
 
       assert result.message == "Zone imported."
     end
+
+    test "passes update_comment_and_tags query param" do
+      plug = fn conn ->
+        conn = Plug.Conn.fetch_query_params(conn)
+        assert conn.query_params["update_comment_and_tags"] == "true"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "OK"}))
+      end
+
+      client = client_with_plug(plug)
+
+      {:ok, _} =
+        Zones.import(client, "example.com", %{records: []},
+          update_comment_and_tags: "true"
+        )
+    end
   end
 
   describe "export/2" do
@@ -242,6 +321,27 @@ defmodule Nameshield.DNS.ZonesTest do
       {:ok, zones} = Zones.export(client)
 
       assert length(zones) == 2
+    end
+
+    test "passes zonename and show_updates query params" do
+      plug = fn conn ->
+        conn = Plug.Conn.fetch_query_params(conn)
+        assert conn.query_params["zonename"] == "example.com,example.org"
+        assert conn.query_params["show_updates"] == "true"
+
+        body = %{message: "OK", data: [%{name: "example.com"}]}
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(body))
+      end
+
+      client = client_with_plug(plug)
+
+      {:ok, zones} =
+        Zones.export(client, zonename: "example.com,example.org", show_updates: "true")
+
+      assert length(zones) == 1
     end
   end
 
@@ -290,6 +390,20 @@ defmodule Nameshield.DNS.ZonesTest do
       client = client_with_plug(plug)
       {:ok, result} = Zones.cancel(client, "example.com")
       assert result.message == "Changes cancelled."
+    end
+
+    test "passes include_other_users_changes query param" do
+      plug = fn conn ->
+        conn = Plug.Conn.fetch_query_params(conn)
+        assert conn.query_params["include_other_users_changes"] == "true"
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(200, Jason.encode!(%{message: "OK"}))
+      end
+
+      client = client_with_plug(plug)
+      {:ok, _} = Zones.cancel(client, "example.com", include_other_users_changes: "true")
     end
   end
 
@@ -591,6 +705,56 @@ defmodule Nameshield.DNS.ZonesTest do
 
       assert error.status == 404
       assert error.message == "Zone not found"
+    end
+
+    test "returns error for 401 unauthorized" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(401, Jason.encode!(%{message: "This token is invalid"}))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = Zones.list(client)
+
+      assert error.status == 401
+      assert error.message == "This token is invalid"
+    end
+
+    test "returns error for 500 internal server error" do
+      plug = fn conn ->
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(500, Jason.encode!(%{message: "Internal server error"}))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = Zones.create(client, %{name: "example.com"})
+
+      assert error.status == 500
+      assert error.message == "Internal server error"
+    end
+
+    test "returns error with structured errors array" do
+      plug = fn conn ->
+        body = %{
+          message: "Validation failed",
+          errors: [
+            %{code: "INVALID_INPUT", message: "Name is required"},
+            %{code: "INVALID_INPUT", message: "Invalid nameserver"}
+          ]
+        }
+
+        conn
+        |> Plug.Conn.put_resp_content_type("application/json")
+        |> Plug.Conn.send_resp(400, Jason.encode!(body))
+      end
+
+      client = client_with_plug(plug)
+      {:error, error} = Zones.create(client, %{})
+
+      assert error.status == 400
+      assert length(error.errors) == 2
     end
   end
 end
